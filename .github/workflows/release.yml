@@ -16,6 +16,7 @@ jobs:
     name: Cross build for ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
@@ -134,6 +135,10 @@ jobs:
             toolchain=(+nightly)
             # Compile the test harness and its helper binaries with the same sysroot.
             args=(-Z build-std --config 'profile.release.panic="unwind"')
+          fi
+          if [[ "${{ matrix.target }}" == mips64-unknown-linux-gnuabi64 ]]; then
+            # Identify the guest syscall returning ENOPROTOOPT in the loopback tests.
+            export QEMU_STRACE=1
           fi
           cross "${toolchain[@]}" test "${args[@]}" --release --target ${{ matrix.target }} --verbose --features embedded --no-default-features
       - name: Build release
