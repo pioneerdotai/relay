@@ -104,6 +104,13 @@ jobs:
       - name: Install target
         if: matrix.cross == false
         run: rustup target add ${{ matrix.target }}
+      - name: Generate TLS integration test fixtures
+        if: matrix.cross == false && matrix.target != 'aarch64-apple-darwin'
+        shell: bash
+        working-directory: examples/tls
+        env:
+          MSYS2_ARG_CONV_EXCL: '/CN='
+        run: sh -e create_self_signed_cert.sh
       - name: Run tests
         if: matrix.cross == false && matrix.target != 'aarch64-apple-darwin'
         run: cargo test --release --target ${{ matrix.target }} --verbose ${{ matrix.cargo_args }}
