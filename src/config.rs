@@ -271,6 +271,8 @@ pub struct RelayTunnelConfig {
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct RelayConfig {
+    /// Enable dedicated Pioneer App View hosts on this TLS zone.
+    pub app_view_domain: Option<String>,
     pub media_bind_addr: Option<std::net::SocketAddrV4>,
     pub media_public_addr: Option<std::net::SocketAddrV4>,
     #[serde(default = "default_relay_control_addr")]

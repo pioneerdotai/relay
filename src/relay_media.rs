@@ -555,7 +555,7 @@ mod tests {
                 nodelay: Some(true),
             });
             Self {
-                registry: Arc::new(RelayRegistry::from_tunnels(&tunnels).unwrap()),
+                registry: Arc::new(RelayRegistry::from_tunnels(&tunnels, None).unwrap()),
                 channels: Arc::new(RwLock::new(ControlChannelMap::new())),
                 ingress,
                 shutdown: watch::channel(()).0,

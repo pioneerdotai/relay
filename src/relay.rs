@@ -33,6 +33,9 @@ type TokenId = protocol::Digest;
 type Nonce = protocol::Digest;
 type ControlChannelMap = MultiMap<TokenId, Nonce, Arc<RelayControlChannelHandle>>;
 
+const APP_VIEW_DOMAIN: &str = "apps.getpioneer.dev";
+const CONTROL_HOST_SUFFIX: &str = ".getpioneer.dev";
+
 const TCP_POOL_SIZE: usize = 8;
 const CHAN_SIZE: usize = 2048;
 const HANDSHAKE_TIMEOUT: u64 = 5;
@@ -68,11 +71,19 @@ struct RelayTunnelRuntime {
 #[derive(Debug)]
 struct RelayRegistry {
     by_host: HashMap<String, TokenId>,
+    app_view_suffix: Option<String>,
+    by_app_prefix: HashMap<String, TokenId>,
     by_token_id: HashMap<TokenId, RelayTunnelRuntime>,
 }
 
 impl RelayRegistry {
-    fn from_tunnels(tunnels: &[RelayTunnelConfig]) -> Result<Self> {
+    fn from_tunnels(tunnels: &[RelayTunnelConfig], app_view_domain: Option<&str>) -> Result<Self> {
+        anyhow::ensure!(
+            app_view_domain.is_none_or(|domain| domain == APP_VIEW_DOMAIN),
+            "relay.app_view_domain must be {APP_VIEW_DOMAIN}"
+        );
+        let app_view_suffix = app_view_domain.map(|domain| format!(".{domain}"));
+        let mut by_app_prefix = HashMap::new();
         let mut by_host = HashMap::new();
         let mut by_token_id = HashMap::new();
 
@@ -96,6 +107,16 @@ impl RelayRegistry {
                 nodelay: tunnel.nodelay,
             };
 
+            if let Some(suffix) = &app_view_suffix {
+                anyhow::ensure!(
+                    app_view_host_prefix(host.trim_end_matches('.'), suffix).is_none(),
+                    "relay tunnel `{}` uses a reserved App View hostname",
+                    tunnel.id
+                );
+                if let Some(prefix) = app_view_prefix(&tunnel.url, &host) {
+                    by_app_prefix.insert(prefix.to_owned(), token_id);
+                }
+            }
             by_host.insert(host.clone(), token_id);
             by_token_id.insert(
                 token_id,
@@ -111,9 +132,50 @@ impl RelayRegistry {
 
         Ok(Self {
             by_host,
+            app_view_suffix,
+            by_app_prefix,
             by_token_id,
         })
     }
+
+    fn ingress_route(&self, host: &str) -> Option<(TokenId, bool)> {
+        if let Some(token_id) = self.by_host.get(host) {
+            return Some((*token_id, false));
+        }
+        let prefix = app_view_host_prefix(host, self.app_view_suffix.as_deref()?)?;
+        self.by_app_prefix
+            .get(prefix)
+            .map(|token_id| (*token_id, true))
+    }
+}
+
+fn app_view_host_prefix<'a>(host: &'a str, suffix: &str) -> Option<&'a str> {
+    let label = host.strip_suffix(suffix)?;
+    let (prefix, installation) = label.split_once("--")?;
+    (label.len() <= 63
+        && valid_app_view_prefix(prefix)
+        && installation.len() >= 2
+        && installation
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b)))
+    .then_some(prefix)
+}
+
+fn app_view_prefix<'a>(url: &url::Url, host: &'a str) -> Option<&'a str> {
+    let label = host.strip_suffix(CONTROL_HOST_SUFFIX)?;
+    (url.scheme() == "https" && url.port().is_none() && valid_app_view_prefix(label))
+        .then_some(label)
+}
+
+fn valid_app_view_prefix(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 27
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && !label.contains("--")
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 struct RelayServer {
@@ -125,7 +187,10 @@ struct RelayServer {
 
 impl RelayServer {
     async fn from_config(config: RelayConfig) -> Result<Self> {
-        let registry = Arc::new(RelayRegistry::from_tunnels(&config.tunnels)?);
+        let registry = Arc::new(RelayRegistry::from_tunnels(
+            &config.tunnels,
+            config.app_view_domain.as_deref(),
+        )?);
         let transport = Arc::new(TcpTransport::new(&config.transport)?);
         Ok(Self {
             config: Arc::new(config),
@@ -518,8 +583,8 @@ async fn handle_ingress_connection(
         }
     };
 
-    let token_id = match registry.by_host.get(host.as_ref()) {
-        Some(token_id) => *token_id,
+    let (token_id, app_view) = match registry.ingress_route(host.as_ref()) {
+        Some(route) => route,
         None => {
             write_http_error(&mut visitor, 404, "Not Found").await?;
             bail!("unknown relay host");
@@ -539,7 +604,7 @@ async fn handle_ingress_connection(
         }
     };
 
-    if media::is_media_request(&prefix) {
+    if !app_view && media::is_media_request(&prefix) {
         let Some(media) = media else {
             write_http_error(&mut visitor, 503, "Service Unavailable").await?;
             return Ok(());
@@ -864,12 +929,15 @@ mod tests {
 
     #[test]
     fn registry_maps_exact_hosts() -> Result<()> {
-        let registry = RelayRegistry::from_tunnels(&[RelayTunnelConfig {
-            id: "alexander-main".into(),
-            url: Url::parse("https://utuWcUQps7w0.getpioneer.dev")?,
-            token_hash: crate::token::hash_token("secret").into(),
-            nodelay: Some(true),
-        }])?;
+        let registry = RelayRegistry::from_tunnels(
+            &[RelayTunnelConfig {
+                id: "alexander-main".into(),
+                url: Url::parse("https://utuWcUQps7w0.getpioneer.dev")?,
+                token_hash: crate::token::hash_token("secret").into(),
+                nodelay: Some(true),
+            }],
+            None,
+        )?;
 
         let digest = crate::token::routing_id_for_token("secret");
         assert_eq!(
@@ -877,6 +945,72 @@ mod tests {
             Some(&digest)
         );
         assert!(registry.by_token_id.contains_key(&digest));
+        Ok(())
+    }
+
+    #[test]
+    fn dedicated_app_hosts_use_only_the_configured_control_tunnel() -> Result<()> {
+        let tunnels = [
+            ("my-relay", "https://my-relay.getpioneer.dev"),
+            ("other", "https://other.getpioneer.dev"),
+            ("self-hosted", "https://gateway.example"),
+            ("apex", "https://apps.getpioneer.dev"),
+            ("nested", "https://legacy.apps.getpioneer.dev"),
+        ]
+        .map(|(id, url)| RelayTunnelConfig {
+            id: id.into(),
+            url: Url::parse(url).unwrap(),
+            token_hash: crate::token::hash_token(id).into(),
+            nodelay: None,
+        });
+        let registry = RelayRegistry::from_tunnels(&tunnels, Some(APP_VIEW_DOMAIN))?;
+        let token = crate::token::routing_id_for_token("my-relay");
+        assert_eq!(
+            registry.ingress_route("my-relay.getpioneer.dev"),
+            Some((token, false))
+        );
+        assert_eq!(
+            registry.ingress_route("my-relay--ifra.apps.getpioneer.dev"),
+            Some((token, true))
+        );
+        assert_eq!(
+            registry.ingress_route("other--ifra.apps.getpioneer.dev"),
+            Some((crate::token::routing_id_for_token("other"), true)),
+        );
+        for host in [
+            "self-hosted--ifra.apps.getpioneer.dev",
+            "unknown--ifra.apps.getpioneer.dev",
+            "my-relay--ifra.extra.apps.getpioneer.dev",
+            "my-relay--ifra.apps.getpioneer.dev.example",
+            "my-relay--ifra--a.apps.getpioneer.dev",
+            "my-relay--01.apps.getpioneer.dev",
+        ] {
+            assert!(registry.ingress_route(host).is_none());
+        }
+        let oversized = format!("my-relay--{}.apps.getpioneer.dev", "a".repeat(54));
+        assert!(registry.ingress_route(&oversized).is_none());
+        let disabled = RelayRegistry::from_tunnels(&tunnels, None)?;
+        for config in [&registry, &disabled] {
+            for (host, key) in [
+                ("apps.getpioneer.dev", "apex"),
+                ("legacy.apps.getpioneer.dev", "nested"),
+            ] {
+                assert_eq!(
+                    config.ingress_route(host),
+                    Some((crate::token::routing_id_for_token(key), false))
+                );
+            }
+        }
+        assert_eq!(
+            registry.ingress_route("apps--ifra.apps.getpioneer.dev"),
+            Some((crate::token::routing_id_for_token("apex"), true))
+        );
+        assert!(disabled
+            .ingress_route("my-relay--ifra.apps.getpioneer.dev")
+            .is_none());
+        let mut reserved = tunnels[0].clone();
+        reserved.url = Url::parse("https://my-relay--ifra.apps.getpioneer.dev")?;
+        assert!(RelayRegistry::from_tunnels(&[reserved], Some(APP_VIEW_DOMAIN)).is_err());
         Ok(())
     }
 

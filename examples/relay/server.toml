@@ -1,6 +1,8 @@
 [relay]
 control_addr = "0.0.0.0:2333"
 ingress_addr = "127.0.0.1:8080"
+# Enable only after configuring wildcard DNS and the TLS edge.
+# app_view_domain = "apps.getpioneer.dev"
 # Optional shared WebRTC ingress. Replace the advertised example address.
 # media_bind_addr = "0.0.0.0:3479"
 # media_public_addr = "192.0.2.1:3479"

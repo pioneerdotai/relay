@@ -17,7 +17,7 @@ Current relay MVP:
 
 - raw TCP control/data channels; no WebSocket transport in the relay path
 - one global ingress listener instead of one public port per user
-- exact hostname registry, no wildcard matching yet
+- exact control hostname registry and optional dedicated App View hosts
 - `token_hash = "sha256:<hex>"` on the relay, raw `token` on the client
 - `auth = "token_hash"` selects a tunnel by key; client service names are local labels
 - no slow hash step in the relay path
@@ -80,6 +80,46 @@ It keeps root WSS and `/storage/...` on one tunnel, strips only the configured
 public prefix, disables response/request buffering for streams, replaces the
 forwarded client address, removes Cookie, and redacts view-grant paths in its
 access-log projection. It is a static template, not an active configuration.
+
+### Dedicated App Views on the managed Relay
+
+The user's Gateway address stays `https://<relay-id>.getpioneer.dev`.
+An isolated client can open
+`https://<relay-id>--<installation-label>.apps.getpioneer.dev` through the same
+authenticated tunnel. The installation label is lower-case RFC 4648 base32
+without padding, encoded from the case-sensitive installation ID. The Relay
+accepts one label of at most 63 bytes. Relay IDs for this feature are at most
+27 characters and cannot contain `--`, leaving room for the 34 characters of
+a 21-byte installation ID. Other control hostnames retain exact routing.
+
+1. In the existing `getpioneer.dev` DNS zone, point
+   `*.apps.getpioneer.dev` at the HTTPS edge that fronts the Relay ingress.
+   Issue a wildcard certificate for that name via DNS-01. Publish the explicit
+   wildcard before creating the challenge record so resolution does not depend
+   on synthesis from the parent wildcard. If the apps apex itself serves a
+   Gateway, preserve its address with an explicit record.
+2. Add the App View TLS virtual host from the nginx example. Preserve the
+   original Host, root paths, cookies and WebSocket upgrades. Keep existing
+   control virtual hosts, including the apps apex. If any existing control
+   host is below the apps apex, retain an exact TLS virtual host for it so it
+   takes precedence over the new wildcard. Keep Relay
+   ingress private and avoid pooling upstream connections across authorities.
+   Suppress request URL and cookie logging for the apps zone at every edge.
+   Keep control credentials in host-only cookies if the edge uses cookies.
+   On the control virtual hosts, overwrite or strip client-supplied forwarding
+   headers before enabling Gateway's proxy trust.
+3. Set `app_view_domain = "apps.getpioneer.dev"` in `[relay]` and restart
+   the Relay. The app prefix index comes from configured control URLs and
+   uses the same active authenticated tunnel as the corresponding control host.
+4. Enable `gateway.relay_app_views` in the Gateway deployment after the edge
+   and Relay are ready. Trust the tunnel's local peer (normally
+   `127.0.0.1`) via `gateway.trusted_proxy_peers` and deploy a Pioneer client
+   with the Relay App View negotiation. Older clients and Gateways using
+   the default settings continue to use their existing App View transport.
+
+Relay selects the tunnel once when admitting the ingress connection. The
+subsequent byte stream uses the existing raw data channel, including upgrades.
+The app authority never enters the Relay's own media route.
 
 ## Upstream rathole
 
