@@ -120,7 +120,15 @@ jobs:
         run: rustup toolchain install nightly --profile minimal --component rust-src
       - name: Run tests
         if: matrix.cross
-        run: cross ${{ startsWith(matrix.target, 'mips') && '+nightly' || '' }} test ${{ startsWith(matrix.target, 'mips') && '-Z build-std' || '' }} --release --target ${{ matrix.target }} --verbose --features embedded --no-default-features
+        run: |
+          args=()
+          toolchain=()
+          if [[ "${{ matrix.target }}" == mips* ]]; then
+            toolchain=(+nightly)
+            # Compile the test harness and its helper binaries with the same sysroot.
+            args=(-Z build-std --config 'profile.release.panic="unwind"')
+          fi
+          cross "${toolchain[@]}" test "${args[@]}" --release --target ${{ matrix.target }} --verbose --features embedded --no-default-features
       - name: Build release
         if: matrix.cross
         run: cross ${{ startsWith(matrix.target, 'mips') && '+nightly' || '' }} build ${{ startsWith(matrix.target, 'mips') && '-Z build-std' || '' }} --release --target ${{ matrix.target }} --features embedded --no-default-features
