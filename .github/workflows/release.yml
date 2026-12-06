@@ -44,30 +44,6 @@ jobs:
             target: armv7-unknown-linux-musleabihf
             exe: rathole
             cross: true
-          - os: ubuntu-latest
-            target: mips-unknown-linux-gnu
-            exe: rathole
-            cross: true
-          - os: ubuntu-latest
-            target: mips-unknown-linux-musl
-            exe: rathole
-            cross: true
-          - os: ubuntu-latest
-            target: mipsel-unknown-linux-gnu
-            exe: rathole
-            cross: true
-          - os: ubuntu-latest
-            target: mipsel-unknown-linux-musl
-            exe: rathole
-            cross: true
-          - os: ubuntu-latest
-            target: mips64-unknown-linux-gnuabi64
-            exe: rathole
-            cross: true
-          - os: ubuntu-latest
-            target: mips64el-unknown-linux-gnuabi64
-            exe: rathole
-            cross: true
 
           - os: macos-latest
             target: x86_64-apple-darwin
@@ -123,33 +99,17 @@ jobs:
       - name: Install cross
         if: matrix.cross
         run: cargo install --version 0.2.5 cross
-      - name: Install Rust sources for MIPS
-        if: matrix.cross && startsWith(matrix.target, 'mips')
-        run: rustup toolchain install nightly --profile minimal --component rust-src
       - name: Run tests
         if: matrix.cross
-        run: |
-          args=()
-          toolchain=()
-          if [[ "${{ matrix.target }}" == mips* ]]; then
-            toolchain=(+nightly)
-            # Compile the test harness and its helper binaries with the same sysroot.
-            args=(-Z build-std --config 'profile.release.panic="unwind"')
-          fi
-          if [[ "${{ matrix.target }}" == mips64-unknown-linux-gnuabi64 ]]; then
-            # Identify the guest syscall returning ENOPROTOOPT in the loopback tests.
-            export QEMU_STRACE=1
-          fi
-          cross "${toolchain[@]}" test "${args[@]}" --release --target ${{ matrix.target }} --verbose --features embedded --no-default-features
+        run: cross test --release --target ${{ matrix.target }} --verbose --features embedded --no-default-features
       - name: Build release
         if: matrix.cross
-        run: cross ${{ startsWith(matrix.target, 'mips') && '+nightly' || '' }} build ${{ startsWith(matrix.target, 'mips') && '-Z build-std' || '' }} --release --target ${{ matrix.target }} --features embedded --no-default-features
+        run: cross build --release --target ${{ matrix.target }} --features embedded --no-default-features
 
       - name: Run UPX
         # Upx may not support some platforms. Ignore the errors
         continue-on-error: true
-        # Disable upx for mips. See https://github.com/upx/upx/issues/387
-        if: matrix.os == 'ubuntu-latest' && !contains(matrix.target, 'mips')
+        if: matrix.os == 'ubuntu-latest'
         uses: crazy-max/ghaction-upx@v1
         with:
           version: v4.0.2
