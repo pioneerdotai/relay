@@ -115,12 +115,15 @@ jobs:
       - name: Install cross
         if: matrix.cross
         run: cargo install --version 0.2.5 cross
+      - name: Install Rust sources for MIPS
+        if: matrix.cross && startsWith(matrix.target, 'mips')
+        run: rustup toolchain install nightly --profile minimal --component rust-src
       - name: Run tests
         if: matrix.cross
-        run: cross test --release --target ${{ matrix.target }} --verbose --features embedded --no-default-features
+        run: cross ${{ startsWith(matrix.target, 'mips') && '+nightly' || '' }} test ${{ startsWith(matrix.target, 'mips') && '-Z build-std' || '' }} --release --target ${{ matrix.target }} --verbose --features embedded --no-default-features
       - name: Build release
         if: matrix.cross
-        run: cross build --release --target ${{ matrix.target }} --features embedded --no-default-features
+        run: cross ${{ startsWith(matrix.target, 'mips') && '+nightly' || '' }} build ${{ startsWith(matrix.target, 'mips') && '-Z build-std' || '' }} --release --target ${{ matrix.target }} --features embedded --no-default-features
 
       - name: Run UPX
         # Upx may not support some platforms. Ignore the errors
