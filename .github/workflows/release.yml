@@ -85,6 +85,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions-rs/toolchain@v1
         with:
+          toolchain: stable
           profile: minimal
           default: true
       
